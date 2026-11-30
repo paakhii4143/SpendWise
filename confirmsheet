@@ -1,0 +1,141 @@
+import { useEffect, useState } from "react";
+import { Modal, Pressable, Text, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { stopSpeaking } from "@/src/api";
+import { Icon } from "@/src/components/Icon";
+import { Button, CategoryPicker } from "@/src/components/ui";
+import { isValidISODate, shiftDays, todayISO } from "@/src/format";
+import type { Draft } from "@/src/parser";
+import { makeStyles, useTheme } from "@/src/theme";
+
+type Row = { amount: string; description: string; category: Draft["category"]; date: string };
+const toRow = (d: Draft): Row => ({ amount: d.amount ? String(d.amount) : "", description: d.description, category: d.category, date: d.date });
+const blank = (): Row => ({ amount: "", description: "", category: "Other", date: todayISO() });
+const rowValid = (r: Row) => Number(r.amount) > 0 && r.description.trim().length > 0 && isValidISODate(r.date);
+
+type Props = { visible: boolean; transcript: string; reply: string; drafts: Draft[]; source: string; onClose: () => void; onSave: (rows: Draft[]) => void };
+
+export function ConfirmSheet({ visible, transcript, reply, drafts, source, onClose, onSave }: Props) {
+  const s = useStyles();
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const [rows, setRows] = useState<Row[]>([]);
+  const [tried, setTried] = useState(false);
+
+  useEffect(() => {
+    if (visible) {
+      setRows(drafts.length ? drafts.map(toRow) : [blank()]);
+      setTried(false);
+    }
+  }, [visible, drafts]);
+
+  const set = (i: number, patch: Partial<Row>) => setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const close = () => {
+    stopSpeaking();
+    onClose();
+  };
+  const save = () => {
+    setTried(true);
+    if (!rows.length || !rows.every(rowValid)) return;
+    stopSpeaking();
+    onSave(rows.map((r) => ({ amount: Number(r.amount), description: r.description.trim(), category: r.category, date: r.date })));
+  };
+  const nothingFound = drafts.length === 0;
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={close}>
+      <View style={s.backdrop}>
+        <View testID="confirm-sheet" style={[s.sheet, { paddingBottom: insets.bottom + 12 }]}>
+          <View style={s.header}>
+            <View style={{ flex: 1 }}>
+              <Text style={s.title}>Confirm expenses</Text>
+              <Text style={s.subtitle}>{source === "local" ? "Parsed offline · please double-check" : "Review, edit and save"}</Text>
+            </View>
+            <Pressable testID="confirm-close-button" onPress={close} style={s.closeBtn} hitSlop={8}>
+              <Icon name="x" size={20} color={colors.onSurface} />
+            </Pressable>
+          </View>
+          <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 12 }}>
+            {transcript ? (
+              <View style={s.quote}>
+                <Text testID="confirm-transcript" style={s.quoteText}>“{transcript}”</Text>
+                {reply ? <Text testID="confirm-ai-reply" style={s.reply}>{reply}</Text> : null}
+              </View>
+            ) : null}
+            {nothingFound ? (
+              <View testID="confirm-unclear-warning" style={s.warn}>
+                <Icon name="circle-help" size={18} color={colors.warning} />
+                <Text style={s.warnText}>We couldn&apos;t understand an amount. Please enter the details manually below.</Text>
+              </View>
+            ) : null}
+            {rows.map((r, i) => {
+              const bad = tried && !rowValid(r);
+              return (
+                <View key={i} testID={`draft-card-${i}`} style={[s.draft, bad && { borderColor: colors.error }]}>
+                  <View style={s.draftTop}>
+                    <Text style={s.draftNum}>Expense {i + 1}</Text>
+                    <Pressable testID={`draft-remove-${i}`} onPress={() => setRows((x) => x.filter((_, j) => j !== i))} hitSlop={8} style={s.iconBtn}>
+                      <Icon name="trash-2" size={18} color={colors.error} />
+                    </Pressable>
+                  </View>
+                  <View style={s.amtRow}>
+                    <Text style={s.rupee}>₹</Text>
+                    <TextInput testID={`draft-amount-${i}`} value={r.amount} onChangeText={(t) => set(i, { amount: t.replace(/[^0-9.]/g, "") })} keyboardType="decimal-pad" placeholder="Amount" placeholderTextColor={colors.muted} style={s.amtInput} />
+                  </View>
+                  <TextInput testID={`draft-description-${i}`} value={r.description} onChangeText={(t) => set(i, { description: t })} placeholder="Description (e.g. Lunch)" placeholderTextColor={colors.muted} style={s.input} />
+                  <CategoryPicker value={r.category} onChange={(k) => set(i, { category: k })} testPrefix={`draft-${i}-category`} />
+                  <View style={s.dateRow}>
+                    <Icon name="calendar" size={16} color={colors.muted} />
+                    <TextInput testID={`draft-date-${i}`} value={r.date} onChangeText={(t) => set(i, { date: t })} placeholder="YYYY-MM-DD" placeholderTextColor={colors.muted} style={s.dateInput} />
+                    <Pressable testID={`draft-date-today-${i}`} onPress={() => set(i, { date: todayISO() })} style={s.miniChip}>
+                      <Text style={s.miniChipText}>Today</Text>
+                    </Pressable>
+                    <Pressable testID={`draft-date-yesterday-${i}`} onPress={() => set(i, { date: shiftDays(-1) })} style={s.miniChip}>
+                      <Text style={s.miniChipText}>Yesterday</Text>
+                    </Pressable>
+                  </View>
+                  {bad ? <Text style={s.err}>Enter a positive amount, a description and a valid date.</Text> : null}
+                </View>
+              );
+            })}
+            <Button testID="draft-add-button" label="Add another expense" icon="plus" variant="secondary" onPress={() => setRows((x) => [...x, blank()])} />
+          </KeyboardAwareScrollView>
+          <View style={s.footer}>
+            <Button testID="confirm-cancel-button" label="Cancel" variant="ghost" onPress={close} style={{ flex: 1 }} />
+            <Button testID="confirm-save-button" label={`Save ${rows.length || ""}`.trim()} icon="check" onPress={save} disabled={!rows.length} style={{ flex: 2 }} />
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  backdrop: { flex: 1, backgroundColor: c.overlay, justifyContent: "flex-end" },
+  sheet: { maxHeight: "92%", backgroundColor: c.surface, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 16, paddingTop: 18 },
+  header: { flexDirection: "row", alignItems: "center", marginBottom: 12 },
+  title: { fontSize: 20, fontWeight: "800", color: c.onSurface },
+  subtitle: { fontSize: 13, color: c.muted, marginTop: 2 },
+  closeBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: c.surfaceTertiary, alignItems: "center", justifyContent: "center" },
+  quote: { backgroundColor: c.brandTertiary, borderRadius: 16, padding: 14, marginBottom: 12 },
+  quoteText: { fontSize: 14, fontStyle: "italic", color: c.onBrandTertiary, lineHeight: 20 },
+  reply: { fontSize: 14, color: c.onSurface, marginTop: 8, fontWeight: "600", lineHeight: 20 },
+  warn: { flexDirection: "row", gap: 8, backgroundColor: c.warningSoft, borderRadius: 14, padding: 12, marginBottom: 12, alignItems: "center" },
+  warnText: { flex: 1, color: c.warning, fontSize: 13, fontWeight: "600" },
+  draft: { backgroundColor: c.surfaceSecondary, borderRadius: 18, padding: 14, marginBottom: 12, borderWidth: 1, borderColor: c.border },
+  draftTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  draftNum: { fontSize: 12, fontWeight: "700", color: c.muted, textTransform: "uppercase", letterSpacing: 0.6 },
+  iconBtn: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
+  amtRow: { flexDirection: "row", alignItems: "center", marginBottom: 8 },
+  rupee: { fontSize: 28, fontWeight: "800", color: c.onSurface, marginRight: 4 },
+  amtInput: { flex: 1, fontSize: 28, fontWeight: "800", color: c.onSurface, paddingVertical: 4 },
+  input: { height: 46, borderRadius: 12, backgroundColor: c.surfaceTertiary, paddingHorizontal: 12, fontSize: 15, color: c.onSurface },
+  dateRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  dateInput: { flex: 1, height: 40, borderRadius: 10, backgroundColor: c.surfaceTertiary, paddingHorizontal: 10, fontSize: 14, color: c.onSurface },
+  miniChip: { height: 36, paddingHorizontal: 10, borderRadius: 10, backgroundColor: c.brandTertiary, justifyContent: "center" },
+  miniChipText: { fontSize: 12, fontWeight: "700", color: c.onBrandTertiary },
+  err: { color: c.error, fontSize: 12, marginTop: 8 },
+  footer: { flexDirection: "row", gap: 10, paddingTop: 10 },
+}));
