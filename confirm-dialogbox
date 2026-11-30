@@ -1,0 +1,32 @@
+import { Modal, Pressable, Text, View } from "react-native";
+
+import { Button } from "@/src/components/ui";
+import { makeStyles } from "@/src/theme";
+
+type Props = { visible: boolean; title: string; message: string; confirmLabel: string; onConfirm: () => void; onCancel: () => void; testID?: string };
+
+export function ConfirmDialog({ visible, title, message, confirmLabel, onConfirm, onCancel, testID = "confirm-dialog" }: Props) {
+  const s = useStyles();
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
+      <Pressable style={s.backdrop} onPress={onCancel}>
+        <Pressable testID={testID} style={s.box} onPress={() => {}}>
+          <Text style={s.title}>{title}</Text>
+          <Text style={s.msg}>{message}</Text>
+          <View style={s.row}>
+            <Button testID={`${testID}-cancel`} label="Cancel" variant="ghost" onPress={onCancel} style={{ flex: 1 }} />
+            <Button testID={`${testID}-confirm`} label={confirmLabel} variant="danger" onPress={onConfirm} style={{ flex: 1 }} />
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  backdrop: { flex: 1, backgroundColor: c.overlay, alignItems: "center", justifyContent: "center", padding: 24 },
+  box: { width: "100%", maxWidth: 380, backgroundColor: c.surfaceSecondary, borderRadius: 22, padding: 20 },
+  title: { fontSize: 18, fontWeight: "800", color: c.onSurface, marginBottom: 8 },
+  msg: { fontSize: 14, color: c.onSurfaceTertiary, lineHeight: 20, marginBottom: 20 },
+  row: { flexDirection: "row", gap: 10 },
+}));
